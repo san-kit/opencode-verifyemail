@@ -6,6 +6,8 @@ const SECRET = "tool-test-secret-key";
 
 type Captured = {
   tool: any;
+  /** Every registered tool, by name. */
+  tools: Record<string, any>;
   integration: { name?: string; method?: any };
   permissions: any[];
 };
@@ -20,6 +22,7 @@ async function loadPlugin(
 ): Promise<{ captured: Captured; activeCalls: number[] }> {
   const captured: Captured = {
     tool: undefined,
+    tools: {},
     integration: {},
     permissions: [],
   };
@@ -60,7 +63,8 @@ async function loadPlugin(
       transform: async (fn: any) =>
         fn({
           add: (tool: any) => {
-            captured.tool = tool;
+            captured.tools[tool.name] = tool;
+            if (tool.name === "verifyemail") captured.tool = tool;
           },
         }),
     },
@@ -268,4 +272,108 @@ test("tool: a thrown fetch error does not leak the key", async (t) => {
   const out = await captured.tool.execute({ email: "a@x.com" }, CONTEXT);
   assert.equal(out.content.includes(SECRET), false);
   assert.ok(JSON.parse(out.content).error);
+});
+
+/* verifyemail_balance */
+
+const BALANCE = () =>
+  new Response(
+    JSON.stringify({
+      api_status: "active",
+      remaining_daily_credits: 673,
+      remaining_instant_credits: 136997,
+      status: "success",
+    }),
+  );
+
+test("balance tool: registered with no input and its own permission action", async (t) => {
+  withEnv(t);
+  const { captured } = await loadPlugin();
+  assert.deepEqual(Object.keys(captured.tools).sort(), [
+    "verifyemail",
+    "verifyemail_balance",
+  ]);
+  const tool = captured.tools.verifyemail_balance;
+  assert.deepEqual(tool.input, {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  });
+  assert.deepEqual(tool.options, {
+    codemode: false,
+    permission: "verifyemail_balance",
+  });
+  assert.match(tool.description, /Free/);
+});
+
+test("balance tool: returns the balance, asks permission, and never leaks the key", async (t) => {
+  withEnv(t, SECRET);
+  const calls = withFetch(t, () => BALANCE());
+  const { captured } = await loadPlugin();
+
+  const out = await captured.tools.verifyemail_balance.execute({}, CONTEXT);
+  assert.deepEqual(JSON.parse(out.content), {
+    api_status: "active",
+    remaining_daily_credits: 673,
+    remaining_instant_credits: 136997,
+  });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /\/check-account-balance\/\?key=/);
+  assert.equal(out.content.includes(SECRET), false);
+  assert.equal(captured.permissions.length, 1);
+  assert.equal(captured.permissions[0].action, "verifyemail_balance");
+  assert.deepEqual(captured.permissions[0].resources, ["*"]);
+  assert.deepEqual(captured.permissions[0].save, ["*"]);
+  assert.deepEqual(captured.permissions[0].source, {
+    type: "tool",
+    messageID: CONTEXT.messageID,
+    id: CONTEXT.id,
+  });
+});
+
+test("balance tool: not connected is a result and makes no request", async (t) => {
+  withEnv(t);
+  const calls = withFetch(t, () => BALANCE());
+  const { captured } = await loadPlugin();
+
+  const out = await captured.tools.verifyemail_balance.execute({}, CONTEXT);
+  assert.match(JSON.parse(out.content).error, /not connected/);
+  assert.equal(calls.length, 0);
+  assert.equal(captured.permissions.length, 0);
+});
+
+test("balance tool: a rejected key is reported with http_status and no key", async (t) => {
+  withEnv(t, SECRET);
+  withFetch(
+    t,
+    () =>
+      new Response(
+        JSON.stringify({ reason: "Invalid API key.", status: "error" }),
+        { status: 401 },
+      ),
+  );
+  const { captured } = await loadPlugin();
+
+  const out = await captured.tools.verifyemail_balance.execute({}, CONTEXT);
+  const body = JSON.parse(out.content);
+  assert.equal(body.http_status, 401);
+  assert.match(body.error, /rejected the API key/);
+  assert.equal(out.content.includes(SECRET), false);
+});
+
+test("balance tool: a permission denial propagates and nothing is sent", async (t) => {
+  withEnv(t, SECRET);
+  const calls = withFetch(t, () => BALANCE());
+  const denied = new Error("denied by rule");
+  const { captured } = await loadPlugin({
+    permission: async () => {
+      throw denied;
+    },
+  });
+
+  await assert.rejects(
+    captured.tools.verifyemail_balance.execute({}, CONTEXT),
+    (error) => error === denied,
+  );
+  assert.equal(calls.length, 0);
 });

@@ -4,10 +4,10 @@ import {
   REOON_ENDPOINT,
   buildVerifyUrl,
   normalizeResult,
-  redact,
   validateSingleEmail,
   verifyEmail,
 } from "../src/verify.ts";
+import { redact } from "../src/reoon.ts";
 
 const SECRET = "test-secret-key-123";
 const REQUESTED = "jane.doe@example.com";
@@ -584,4 +584,48 @@ test("verifyEmail: a timeout is reported as such", async () => {
   const outcome = await verifyEmail("a@x.com", SECRET, { fetchImpl });
   assert.equal(outcome.ok, false);
   if (!outcome.ok) assert.match(outcome.message, /did not answer within 120s/);
+});
+
+test("verifyEmail: exact wording of the timeout and unexpected-reply messages", async () => {
+  const timedOut = await verifyEmail("a@x.com", SECRET, {
+    fetchImpl: (async () => {
+      const error = new Error("timed out");
+      error.name = "TimeoutError";
+      throw error;
+    }) as typeof fetch,
+  });
+  assert.deepEqual(timedOut, {
+    ok: false,
+    message:
+      "Reoon did not answer within 120s (power mode can be slow for some mail providers). No result. Do not retry immediately.",
+  });
+
+  const odd = await verifyEmail("a@x.com", SECRET, {
+    fetchImpl: mockFetch({ hello: "world" }).fetchImpl,
+  });
+  assert.deepEqual(odd, {
+    ok: false,
+    httpStatus: 200,
+    message:
+      "Reoon could not verify this email (unexpected response). No result. Do not retry automatically; the call may have used a credit.",
+  });
+});
+
+test("verifyEmail: 'API key not provided' is a rejected key", async () => {
+  const outcome = await verifyEmail("a@x.com", SECRET, {
+    fetchImpl: mockFetch(
+      { reason: "API key not provided.", status: "error" },
+      { status: 400 },
+    ).fetchImpl,
+  });
+  assert.equal(outcome.ok, false);
+  if (!outcome.ok) assert.match(outcome.message, /rejected the API key/);
+});
+
+test("redact: form-encoded keys and keys that cannot be percent-encoded", () => {
+  const key = "abc def!(x)*y";
+  const formEncoded = new URLSearchParams({ k: key }).toString().slice(2);
+  assert.equal(redact(`key=${formEncoded}`, key).includes(formEncoded), false);
+  const surrogate = "abcdefgh\uD800";
+  assert.doesNotThrow(() => redact("nothing to hide", surrogate));
 });

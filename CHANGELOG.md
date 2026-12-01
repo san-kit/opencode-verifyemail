@@ -6,10 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-01
+
+### Added
+
+- `verifyemail_balance` tool: reports whether the Reoon API key is active and how many daily and
+  instant credits are left. Free (Reoon does not charge for it) and verifies no email. It has its
+  own permission action, `verifyemail_balance`.
+
 ### Changed
 
 - A `verifyemail` deny rule for every address (`"resource": "*"`) now hides the tool from the
   model, instead of letting the model call it and be refused.
+- Reoon's "API key not provided." reply is now reported as a rejected key.
 
 ## [1.0.0] - 2026-12-01
 
@@ -26,5 +35,6 @@ All notable changes to this project are documented here. The format follows
 - Hardening: redirects refused, the reply capped at 64 KB, only documented fields returned, and the
   API key kept out of every result and error.
 
-[Unreleased]: https://github.com/san-kit/opencode-verifyemail/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/san-kit/opencode-verifyemail/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/san-kit/opencode-verifyemail/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/san-kit/opencode-verifyemail/releases/tag/v1.0.0

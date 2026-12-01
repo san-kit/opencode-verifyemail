@@ -1,20 +1,22 @@
 /**
- * Pure verification logic: input validation, request building, the Reoon call,
- * and response normalization. Nothing here touches OpenCode, so it is fully
- * unit-testable with a mocked `fetch`.
+ * Email verification: input validation, request building, and response
+ * normalization. Nothing here touches OpenCode, so it is fully unit-testable
+ * with a mocked `fetch`. The HTTP call and its key-handling guarantees live in
+ * `reoon.ts`.
  *
- * Security notes:
- * - Reoon only accepts the API key as a query parameter. The request URL is
- *   therefore secret-bearing: it is never logged, returned, or placed in an
- *   error message.
- * - Every field in the result is copied from a whitelist and type-checked, so
- *   nothing the remote side (or DNS, for MX records) sends is passed through
- *   verbatim. Error reasons are redacted and reduced to short ASCII.
- * - Redirects are refused (the URL carries the key) and the reply body is
- *   capped at 64 KB while streaming.
+ * Every field in the result is copied from a whitelist and type-checked, so
+ * nothing the remote side (or DNS, for MX records) sends is passed through
+ * verbatim.
  */
 
-export const REOON_ENDPOINT = "https://emailverifier.reoon.com/api/v1/verify";
+import {
+  REOON_API_BASE,
+  requestReoon,
+  unexpectedReply,
+  type CallMessages,
+} from "./reoon.ts";
+
+export const REOON_ENDPOINT = `${REOON_API_BASE}/verify`;
 /** Power mode can take more than a minute on slow mail servers. */
 export const REQUEST_TIMEOUT_MS = 120_000;
 export const MAX_EMAIL_LENGTH = 254;
@@ -280,124 +282,13 @@ export type VerifyOutcome =
   | { ok: true; result: VerifyResult }
   | { ok: false; message: string; httpStatus?: number };
 
-const NO_AUTO_RETRY =
-  "Do not retry automatically; the call may have used a credit.";
-const GENERIC_ERROR = `Reoon could not verify this email (unexpected response). No result. ${NO_AUTO_RETRY}`;
-const KEY_REJECTED =
-  'Reoon rejected the API key. Run /connect and choose "Reoon Email Verifier", or fix REOON_API_KEY. Do not retry until fixed.';
-
-function buildSignal(external?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  if (external && typeof AbortSignal.any === "function")
-    return AbortSignal.any([timeout, external]);
-  return timeout;
-}
-
-/**
- * Best-effort extraction of a reason from an error envelope. The key is
- * redacted and the text reduced to short printable ASCII, because it is remote
- * text that ends up in front of the model.
- */
-function errorReason(json: unknown): string {
-  if (!json || typeof json !== "object") return "";
-  const raw = json as Record<string, unknown>;
-  for (const key of ["reason", "message", "detail", "error"]) {
-    const value = raw[key];
-    if (typeof value === "string") return value.slice(0, 2000);
-  }
-  return "";
-}
-
-/** Shorter values are not secrets worth matching, and would mangle ordinary words. */
-const MIN_REDACTABLE_KEY = 8;
-
-/**
- * Removes the key (raw or URL-encoded) and anything shaped like a long token,
- * then reduces the text to one short line of printable ASCII.
- */
-export function redact(text: string, apiKey: string): string {
-  let out = text;
-  for (const variant of new Set([apiKey, encodeURIComponent(apiKey)]))
-    if (variant.length >= MIN_REDACTABLE_KEY)
-      out = out.split(variant).join("[redacted]");
-  return out
-    .replace(/[A-Za-z0-9_-]{24,}/g, "[redacted]")
-    .replace(/[^\x20-\x7e]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120);
-}
-
-const RATE_LIMITED =
-  "Reoon rate-limited this request. Wait before trying again; do not retry immediately.";
-
-function mapFailure(
-  httpStatus: number,
-  json: unknown,
-  apiKey: string,
-): VerifyOutcome {
-  // Classify on the original text; only the redacted form is ever displayed.
-  const original = errorReason(json);
-  const lowered = original.toLowerCase();
-  const reason = original ? redact(original, apiKey) : "";
-  const noCredits: VerifyOutcome = {
-    ok: false,
-    httpStatus,
-    message:
-      "Reoon reports no credits left. Tell the user to top up their Reoon account. Do not retry.",
-  };
-  // Reoon's own words are more specific than the status code, so text is
-  // matched first. Rate limits come before credits so "limit exceeded" is not
-  // read as an empty balance.
-  if (httpStatus === 429 || /rate.?limit|too many/.test(lowered))
-    return { ok: false, httpStatus, message: RATE_LIMITED };
-  if (
-    /invalid api.?key|api.?key (is )?(invalid|not active|missing)|unauthori[sz]ed/.test(
-      lowered,
-    )
-  )
-    return { ok: false, httpStatus, message: KEY_REJECTED };
-  if (/credit|balance|insufficient/.test(lowered)) return noCredits;
-  if (httpStatus === 401 || httpStatus === 403)
-    return { ok: false, httpStatus, message: KEY_REJECTED };
-  if (httpStatus === 402) return noCredits;
-  return {
-    ok: false,
-    httpStatus,
-    message: reason
-      ? `Reoon returned an error (HTTP ${httpStatus}): ${reason}. No result. ${NO_AUTO_RETRY}`
-      : `Reoon returned HTTP ${httpStatus}. No result. ${NO_AUTO_RETRY}`,
-  };
-}
-
-const MAX_BODY_BYTES = 64 * 1024;
-
-/**
- * Reads at most `max` bytes of the body. Returns null, and cancels the stream,
- * as soon as the body grows past the cap, so an oversized reply is never
- * buffered in full. Stream errors (abort, timeout) propagate to the caller.
- */
-async function readCapped(
-  response: Response,
-  max: number,
-): Promise<string | null> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let total = 0;
-  let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return text + decoder.decode();
-}
+const VERIFY_MESSAGES: CallMessages = {
+  timeout: `Reoon did not answer within ${REQUEST_TIMEOUT_MS / 1000}s (power mode can be slow for some mail providers). No result. Do not retry immediately.`,
+  cancelled: "Verification was cancelled before it finished. No result.",
+  unexpected:
+    "Reoon could not verify this email (unexpected response). No result. Do not retry automatically; the call may have used a credit.",
+  retryHint: "Do not retry automatically; the call may have used a credit.",
+};
 
 /**
  * Verifies one address in power mode. Never throws and never retries: every
@@ -408,75 +299,15 @@ export async function verifyEmail(
   apiKey: string,
   options: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {},
 ): Promise<VerifyOutcome> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-
-  // Fetch errors are mapped to fixed messages. `error.message` is never
-  // included: some runtimes embed the request URL, which contains the API key.
-  const transportFailure = (error: unknown): VerifyOutcome => {
-    if (options.signal?.aborted)
-      return {
-        ok: false,
-        message: "Verification was cancelled before it finished. No result.",
-      };
-    const name = error instanceof Error ? error.name : "";
-    if (name === "TimeoutError" || name === "AbortError")
-      return {
-        ok: false,
-        message: `Reoon did not answer within ${REQUEST_TIMEOUT_MS / 1000}s (power mode can be slow for some mail providers). No result. Do not retry immediately.`,
-      };
-    return {
-      ok: false,
-      message:
-        "Could not reach Reoon (network error). No result. Check the connection before retrying.",
-    };
-  };
-
-  let response: Response;
-  try {
-    response = await fetchImpl(buildVerifyUrl(email, apiKey), {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      // The URL carries the key; never let a redirect forward it elsewhere.
-      redirect: "error",
-      signal: buildSignal(options.signal),
-    });
-  } catch (error) {
-    return transportFailure(error);
-  }
-
-  // Read the body separately from parsing it, so an abort or timeout while the
-  // body downloads is reported as one, not as a malformed reply.
-  const declared = Number(response.headers.get("content-length") ?? 0);
-  if (declared > MAX_BODY_BYTES) {
-    await response.body?.cancel().catch(() => {});
-    return { ok: false, httpStatus: response.status, message: GENERIC_ERROR };
-  }
-  let text: string | null;
-  try {
-    text = await readCapped(response, MAX_BODY_BYTES);
-  } catch (error) {
-    return transportFailure(error);
-  }
-  if (text === null)
-    return { ok: false, httpStatus: response.status, message: GENERIC_ERROR };
-
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    json = undefined;
-  }
-
-  if (!response.ok) return mapFailure(response.status, json, apiKey);
-
-  const result = normalizeResult(json, email);
+  const reply = await requestReoon({
+    url: buildVerifyUrl(email, apiKey),
+    apiKey,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    messages: VERIFY_MESSAGES,
+    ...options,
+  });
+  if (!reply.ok) return reply;
+  const result = normalizeResult(reply.json, email);
   if (result) return { ok: true, result };
-
-  // 200 with an error envelope, e.g. {"status":"error","reason":"..."}.
-  if (json && typeof json === "object") {
-    const status = (json as Record<string, unknown>).status;
-    if (status === "error" || errorReason(json))
-      return mapFailure(200, json, apiKey);
-  }
-  return { ok: false, httpStatus: response.status, message: GENERIC_ERROR };
+  return unexpectedReply(reply.httpStatus, reply.json, apiKey, VERIFY_MESSAGES);
 }
