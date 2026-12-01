@@ -1,6 +1,6 @@
 {
   "name": "@san-kit/opencode-verifyemail",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Single-email verification for OpenCode V2 using Reoon Email Verifier (power mode), with built-in credential onboarding.",
   "type": "module",
   "license": "MIT",
