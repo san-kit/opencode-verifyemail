@@ -131,6 +131,8 @@ tools. You can control it with OpenCode
 [permission rules](https://opencode.ai/docs/permissions) on the `verifyemail` action. The
 resource is the lower-cased address.
 
+A `deny` rule with `"resource": "*"` also hides the tool from the model, so it stops trying.
+
 Ask before every verification:
 
 ```jsonc

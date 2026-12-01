@@ -23,28 +23,34 @@ workflow refuses anything else.
   (`1.2.0-beta.1`) are published under the `next` tag and marked as pre-releases, so users on
   `@latest` are not moved to them. It skips work already done, so it is safe to re-run.
 
-## First release (1.0.0), from your machine
+## History: the first release
 
-npm only lets you configure trusted publishing for a package that already exists, so the first
-version is published by hand.
+1.0.0 was published by hand with `npm publish` on 2026-12-01, because trusted publishing can only
+be set up for a package that already exists. npm also holds a `0.0.0-stage` version: a placeholder
+npm creates when a new package is staged. It is not a real release and should be deprecated:
 
 ```sh
-npm login        # browser sign-in, 2-hour session
-npm publish      # runs typecheck + tests first; prompts for 2FA in the browser
-git push origin main
-git push origin v1.0.0
+npm deprecate @san-kit/opencode-verifyemail@0.0.0-stage "Placeholder, not a release. Use 1.0.0 or later."
 ```
-
-Pushing the tag runs `release.yml`. It sees that 1.0.0 is already on npm, skips publishing, and
-creates the GitHub Release.
 
 ## Turn on trusted publishing (once, right before the next release)
 
 A new trusted-publisher configuration **expires if it does not complete a publish within 2 days**,
-so set it up when you are about to release, not earlier.
+so set it up when you are about to release, not earlier. Check whether one exists with
+`npm trust list @san-kit/opencode-verifyemail`.
 
-On npmjs.com: **Packages → @san-kit/opencode-verifyemail → Settings → Trusted publishing → GitHub
-Actions**:
+From the terminal (approve the 2FA prompt in the browser):
+
+```sh
+npm trust github @san-kit/opencode-verifyemail --file release.yml \
+  --repo san-kit/opencode-verifyemail --allow-publish
+```
+
+`--allow-publish` is required: new configurations otherwise only allow `npm stage publish`, and the
+workflow runs `npm publish`.
+
+Or on npmjs.com: **Packages → @san-kit/opencode-verifyemail → Settings → Trusted publishing →
+GitHub Actions**:
 
 | Field                | Value                                                 |
 | -------------------- | ----------------------------------------------------- |
@@ -87,9 +93,12 @@ Testers install it with `opencode plugin add @san-kit/opencode-verifyemail@next`
 - **Workflow failed before publishing** (tests, tag mismatch): fix it on `main`, delete the tag
   (`git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`), bump to a new version, release again.
   Do not move a tag that was already published.
-- **`ENEEDAUTH` when publishing from CI**: the trusted-publisher fields on npmjs.com must match
-  exactly (`san-kit`, `opencode-verifyemail`, `release.yml`), and **npm publish** must be ticked.
-  An unused configuration expires after 2 days; delete it and create a new one.
+- **`Publish to npm` fails with `ENEEDAUTH`, `E401`, or `E404`**: npm does not trust the
+  workflow. Either no trusted publisher exists (`npm trust list` shows none), its fields do not
+  match exactly (`san-kit`, `opencode-verifyemail`, `release.yml`), **npm publish** is not allowed,
+  or an unused configuration expired after 2 days. Fix it, then use **Re-run failed jobs**.
+- **The version was published by hand, but the Release run failed**: use **Re-run failed jobs**
+  on that run. It sees the version on npm, skips publishing, and creates the GitHub Release.
 - **A bad version reached npm**: publish a fixed patch version, then deprecate the bad one:
   `npm deprecate @san-kit/opencode-verifyemail@X.Y.Z "Broken, use X.Y.Z+1"`. Unpublishing is only
   possible within 72 hours and should be a last resort.

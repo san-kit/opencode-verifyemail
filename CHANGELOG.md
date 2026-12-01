@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A `verifyemail` deny rule for every address (`"resource": "*"`) now hides the tool from the
+  model, instead of letting the model call it and be refused.
+
 ## [1.0.0] - 2026-12-01
 
 ### Added

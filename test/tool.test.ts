@@ -122,7 +122,10 @@ test("tool: plugin id, integration, and tool definition", async (t) => {
   assert.equal(captured.integration.name, "Reoon Email Verifier");
   assert.equal(captured.integration.method.integrationID, "reoon");
   assert.equal(captured.tool.name, "verifyemail");
-  assert.deepEqual(captured.tool.options, { codemode: false });
+  assert.deepEqual(captured.tool.options, {
+    codemode: false,
+    permission: "verifyemail",
+  });
   assert.deepEqual(captured.tool.input.required, ["email"]);
   assert.equal(captured.tool.input.additionalProperties, false);
   assert.deepEqual(Object.keys(captured.tool.input.properties), ["email"]);

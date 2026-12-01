@@ -41,7 +41,10 @@ export default Plugin.define({
           required: ["email"],
           additionalProperties: false,
         },
-        options: { codemode: false },
+        // `permission` ties the tool to the "verifyemail" action, so a blanket
+        // `"resource": "*"` deny hides the tool from the model entirely.
+        // Per-address and "ask" rules are enforced by the assert in execute.
+        options: { codemode: false, permission: "verifyemail" },
 
         async execute(rawArgs, context) {
           const args = rawArgs as { email?: unknown };
