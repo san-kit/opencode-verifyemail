@@ -1,5 +1,9 @@
 # @san-kit/opencode-verifyemail
 
+[![npm](https://img.shields.io/npm/v/@san-kit/opencode-verifyemail)](https://www.npmjs.com/package/@san-kit/opencode-verifyemail)
+[![CI](https://github.com/san-kit/opencode-verifyemail/actions/workflows/ci.yml/badge.svg)](https://github.com/san-kit/opencode-verifyemail/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Email verification for [OpenCode](https://opencode.ai) V2 using
 [Reoon Email Verifier](https://www.reoon.com/email-verifier/).
 
@@ -240,6 +244,9 @@ npm test
 ```
 
 Tests use a mocked `fetch`; they never call Reoon or spend credits.
+
+See [CHANGELOG.md](CHANGELOG.md) for release history and [RELEASING.md](RELEASING.md) for how
+releases are made.
 
 ## License
 
