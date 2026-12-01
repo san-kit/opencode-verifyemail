@@ -1,0 +1,48 @@
+{
+  "name": "@san-kit/opencode-verifyemail",
+  "version": "1.0.0",
+  "description": "Single-email verification for OpenCode V2 using Reoon Email Verifier (power mode), with built-in credential onboarding.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/san-kit/opencode-verifyemail.git"
+  },
+  "homepage": "https://github.com/san-kit/opencode-verifyemail#readme",
+  "bugs": {
+    "url": "https://github.com/san-kit/opencode-verifyemail/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "email",
+    "email-verification",
+    "reoon"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "^2.2.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
